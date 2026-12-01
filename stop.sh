@@ -1,11 +1,24 @@
 #!/bin/bash
+[ "$EUID" -eq 0 ] || { echo "[!] Run as root: sudo ./stop.sh"; exit 1; }
+
 echo "[*] Stopping Network Guard..."
-sudo pkill -9 -f "detector.py" 2>/dev/null
-sudo pkill -9 -f "watchdog.sh" 2>/dev/null
+
+# 1. Сначала watchdog, иначе он перезапустит детектор
+pkill -f "watchdog.sh" 2>/dev/null
+pkill -f "api.py" 2>/dev/null
+sleep 0.5
+
+# 2. Убиваем всё, что живёт внутри namespace'ов (detector, sleep infinity)
+for ns in ns_gateway ns_trusted ns_iot; do
+  ip netns pids "$ns" 2>/dev/null | xargs -r kill 2>/dev/null
+done
+pkill -f "detector.py" 2>/dev/null
 sleep 1
-sudo ip netns del ns_gateway 2>/dev/null
-sudo ip netns del ns_trusted 2>/dev/null
-sudo ip netns del ns_iot 2>/dev/null
+
+# 3. Теперь можно удалять namespaces
+for ns in ns_gateway ns_trusted ns_iot; do
+  ip netns del "$ns" 2>/dev/null
+done
+
 rm -f /tmp/network-guard.pid /tmp/network-guard.log
 echo "[+] Network Guard stopped."
-screen -S ng-detector -X quit 2>/dev/null

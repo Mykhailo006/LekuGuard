@@ -106,7 +106,9 @@ def reset():
 @app.route('/')
 @app.route('/app')
 def serve_app():
-    return open('/home/kali/network-guard/app.html').read()
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, 'app.html')) as f:
+        return f.read()
 
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=5000, debug=False)

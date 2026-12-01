@@ -11,6 +11,11 @@ ok()   { echo -e "${GREEN}[+]${NC} $1"; }
 err()  { echo -e "${RED}[!]${NC} $1"; }
 bold() { echo -e "${BOLD}$1${NC}"; }
 
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PIDFILE=/tmp/network-guard.pid
+
+[ "$EUID" -eq 0 ] || { err "Run as root: sudo ./install.sh"; exit 1; }
+
 clear
 bold "================================================"
 bold "   Network Guard — Zero Trust IoT Protection"
@@ -23,6 +28,15 @@ sleep 0.5
 python3 -c "from scapy.all import *" 2>/dev/null && ok "scapy — OK" || { err "scapy not found"; exit 1; }
 command -v iptables &>/dev/null && ok "iptables — OK" || { err "iptables not found"; exit 1; }
 command -v ip &>/dev/null && ok "iproute2 — OK" || { err "iproute2 not found"; exit 1; }
+echo ""
+
+log "Stopping previous instance (if any)..."
+pkill -f "watchdog.sh" 2>/dev/null
+pkill -f "detector.py" 2>/dev/null
+for ns in ns_gateway ns_trusted ns_iot; do
+  ip netns pids "$ns" 2>/dev/null | xargs -r kill 2>/dev/null
+done
+sleep 1
 echo ""
 
 log "Creating network segments..."
@@ -66,25 +80,21 @@ ip netns exec ns_gateway iptables -A FORWARD -m state --state ESTABLISHED,RELATE
 ip netns exec ns_gateway iptables -A FORWARD -s 10.0.1.0/24 -j ACCEPT
 ip netns exec ns_gateway iptables -A FORWARD -s 10.0.2.0/24 -d 10.0.1.0/24 -j DROP
 ok "IoT -> Trusted: BLOCKED"
-ok "IoT -> Internet: ALLOWED"
 ok "Trusted -> All: ALLOWED"
 echo ""
 
 log "Starting Zero Trust detector..."
+# Keep namespaces alive
+setsid ip netns exec ns_gateway sleep infinity >/dev/null 2>&1 &
+setsid ip netns exec ns_trusted sleep infinity >/dev/null 2>&1 &
+setsid ip netns exec ns_iot sleep infinity >/dev/null 2>&1 &
+
+setsid bash "$DIR/watchdog.sh" >/dev/null 2>&1 &
 sleep 3
-pkill -f "detector.py" 2>/dev/null
-sleep 1
-sed -i '77s|.*|setsid bash /home/kali/network-guard/watchdog.sh \&|' ~/network-guard/install.sh
-# Keep namespace alive
-setsid ip netns exec ns_gateway sleep infinity &
-setsid ip netns exec ns_trusted sleep infinity &
-setsid ip netns exec ns_iot sleep infinity &
-disown $!
-DETECTOR_PID=$!
-sleep 2
-if kill -0 $DETECTOR_PID 2>/dev/null; then
-  ok "Detector running (PID: $DETECTOR_PID)"
-  echo $DETECTOR_PID > /tmp/network-guard.pid
+WD_PID=$(pgrep -f "watchdog.sh" | head -1)
+if [ -n "$WD_PID" ] && pgrep -f "detector.py" >/dev/null; then
+  ok "Detector running (watchdog PID: $WD_PID)"
+  echo "$WD_PID" > "$PIDFILE"
 else
   err "Detector failed to start. Check: cat /tmp/network-guard.log"
   exit 1
@@ -98,11 +108,11 @@ echo ""
 echo -e "  ${GREEN}✓${NC} Trusted zone   10.0.1.0/24  — protected"
 echo -e "  ${GREEN}✓${NC} IoT quarantine 10.0.2.0/24  — isolated"
 echo -e "  ${GREEN}✓${NC} Zero Trust detector         — running"
-echo -e "  ${GREEN}✓${NC} ARP scan detection          — enabled"
+echo -e "  ${GREEN}✓${NC} ARP spoofing detection      — enabled"
 echo -e "  ${GREEN}✓${NC} mDNS/SSDP monitoring        — enabled"
 echo ""
 echo -e "  Logs: tail -f /tmp/network-guard.log"
-echo -e "  Stop: sudo ~/network-guard/stop.sh"
+echo -e "  Stop: sudo $DIR/stop.sh"
 echo ""
 bold "  Your network is now protected."
 echo ""

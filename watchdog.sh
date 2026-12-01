@@ -1,7 +1,10 @@
 #!/bin/bash
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LOG=/tmp/network-guard.log
+
 while true; do
-  if ! ip netns exec ns_gateway python3 /home/kali/network-guard/detector.py >> /tmp/network-guard.log 2>&1; then
-    echo "[$(date +%H:%M:%S)] Detector crashed, restarting..." >> /tmp/network-guard.log
-    sleep 2
-  fi
+  ip netns exec ns_gateway python3 "$DIR/detector.py" >> "$LOG" 2>&1
+  rc=$?
+  echo "[$(date +%H:%M:%S)] Detector exited (code $rc), restarting..." >> "$LOG"
+  sleep 2
 done
